@@ -3,7 +3,7 @@
 
 #include "esp_err.h"
 
-/* Start HTTP server on port 8080 for OTA firmware uploads.
+/* Start HTTP server on port 80 for OTA firmware uploads.
  * GET  /        → upload page
  * POST /update  → receive firmware binary, write to OTA partition, reboot
  * Safe to call multiple times; only starts once. */

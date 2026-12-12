@@ -15,7 +15,7 @@ SessyPilot automatically puts the Sessy home battery into `IDLE` when your EV st
 - **SoftAP + Captive Portal:** when no WiFi credentials are configured or the connection fails, the device starts an access point (`Sessy-Setup`). Connecting opens a captive portal for WiFi setup — no serial connection needed.
 - **mDNS discovery:** automatically discovers Sessy Dongle and P1 Meter via mDNS. Manual hostname/IP override available in Settings.
 - **Runtime-configurable settings:** WiFi credentials, Dongle/P1 hostnames, Sessy API credentials, EV charge threshold/delay — all configurable from the Settings UI without recompiling.
-- **OTA firmware update:** HTTP server on port 8080 accepts firmware uploads with progress overlay on the display.
+- **OTA firmware update:** HTTP server on port 80 accepts firmware uploads with progress overlay on the display.
 - **LVGL UI:** touchscreen screens for Status, Energy, Control and Settings — plus an Auto Laden toggle for manual override.
 - **Status bar:** shows WiFi, Sessy, and P1 connection status with IP address.
 - **Remote logging:** in-memory log buffer accessible via HTTP at `/log`.
@@ -23,14 +23,14 @@ SessyPilot automatically puts the Sessy home battery into `IDLE` when your EV st
 
 ## Web Interface
 
-Once connected to WiFi, SessyPilot serves a web interface on **port 8080**: open `http://<device-ip>:8080/` in a browser on the same network. The device IP is shown in the status bar on the display.
+Once connected to WiFi, SessyPilot serves a web interface on **port 80** (standard HTTP): open `http://sessypilot.local/` (mDNS) or `http://<device-ip>/` in a browser on the same network. The device IP is shown in the status bar on the display.
 
 | Path | Description |
 | --- | --- |
 | `/` | Status page: firmware version, current time, and a table of EV charging sessions (start, stop, duration; an ongoing session is marked *Actief*). Auto-refreshes every 30 seconds. |
 | `/update` | Firmware update page: select a `.bin` file and upload it. Shows upload progress, waits for the device to reboot, then returns to the status page. |
 | `/log` | Live log viewer, streamed from the in-memory log buffer. |
-| `/log/stream` | Raw Server-Sent Events stream behind the log viewer (`data:` lines with ANSI color codes). Not meant for a browser tab; follow it in a terminal with `curl -N http://<device-ip>:8080/log/stream`. |
+| `/log/stream` | Raw Server-Sent Events stream behind the log viewer (`data:` lines with ANSI color codes). Not meant for a browser tab; follow it in a terminal with `curl -N http://<device-ip>/log/stream`. |
 | `/sessions.csv` | Downloads the EV session log as `ev_sessions.csv`. |
 | `/sessions.csv?clear=1` | Downloads the session log and then clears it on the device. |
 
@@ -38,7 +38,7 @@ The web interface has no authentication: anyone on the local network can view th
 
 ### WiFi setup portal
 
-In setup mode (no WiFi credentials, or the connection fails) the device starts an open access point named `Sessy-Setup`. Connect to it and open `http://192.168.4.1` (port 80) if the captive portal does not appear automatically. Enter the SSID and password; the device saves them and reboots. The port 8080 web interface is not available in this mode.
+In setup mode (no WiFi credentials, or the connection fails) the device starts an open access point named `Sessy-Setup`. Connect to it and open `http://192.168.4.1` (port 80) if the captive portal does not appear automatically. Enter the SSID and password; the device saves them and reboots. The regular web interface is not available in this mode.
 
 ## Quick Build & Flash
 
@@ -55,7 +55,7 @@ idf.py -p COM3 flash
 idf.py -p COM3 monitor
 
 # OTA update (while connected to same WiFi)
-curl -X POST http://<device-ip>:8080/update -H "Content-Type: application/octet-stream" --data-binary @build/sessypilot.bin
+curl -X POST http://<device-ip>/update -H "Content-Type: application/octet-stream" --data-binary @build/sessypilot.bin
 ```
 
 ## Architecture

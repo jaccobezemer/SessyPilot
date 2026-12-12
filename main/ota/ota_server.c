@@ -476,7 +476,7 @@ esp_err_t ota_server_start(void)
     }
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.server_port = 8080;
+    config.server_port = 80;
     config.stack_size = 8192;
     config.lru_purge_enable = true; // evict stale connections instead of rejecting new ones
 
@@ -528,6 +528,6 @@ esp_err_t ota_server_start(void)
     };
     httpd_register_uri_handler(s_server, &log_sse_uri);
 
-    ESP_LOGI(TAG, "OTA server started on port 8080");
+    ESP_LOGI(TAG, "OTA server started on port 80");
     return ESP_OK;
 }

@@ -133,7 +133,7 @@
     {
       "label": "OTA Flash - Flash over WiFi",
       "type": "shell",
-      "command": "curl.exe --fail --progress-bar -o nul -X POST http://${config:idf.otaHost}:8080/update --data-binary @build/sessy_controller.bin",
+      "command": "curl.exe --fail --progress-bar -o nul -X POST http://${config:idf.otaHost}/update --data-binary @build/sessy_controller.bin",
       "problemMatcher": []
     },
     {

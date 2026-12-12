@@ -26,6 +26,40 @@ static int s_retry_count = 0;
 #define WIFI_FAIL_BIT      BIT1
 #define MAX_RETRY          INT32_MAX  // never give up reconnecting
 
+static bool s_mdns_started = false;
+
+/* Start the mDNS responder once: advertises <CONFIG_SESSY_HOSTNAME>.local
+ * (sessypilot.local by default; mDNS names are case-insensitive) and the
+ * web interface as an _http._tcp service on port 80. The same mDNS instance
+ * is used by wifi_manager_discover_sessy() for querying. */
+static esp_err_t mdns_responder_start(void)
+{
+    if (s_mdns_started) {
+        return ESP_OK;
+    }
+
+    esp_err_t ret = mdns_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "mDNS init failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    s_mdns_started = true;
+
+    ret = mdns_hostname_set(CONFIG_SESSY_HOSTNAME);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS hostname set failed: %s", esp_err_to_name(ret));
+    }
+    mdns_instance_name_set(CONFIG_SESSY_HOSTNAME);
+
+    ret = mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS service add failed: %s", esp_err_to_name(ret));
+    }
+
+    ESP_LOGI(TAG, "mDNS responder started: %s.local", CONFIG_SESSY_HOSTNAME);
+    return ESP_OK;
+}
+
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)
 {
@@ -56,6 +90,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         s_connected = true;
         s_retry_count = 0;
         xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+        mdns_responder_start();
 
         if (s_callback) {
             s_callback(WIFI_MGR_EVENT_CONNECTED, NULL);
@@ -172,9 +207,8 @@ esp_err_t wifi_manager_discover_sessy(void)
 
     // mDNS discovery
     ESP_LOGI(TAG, "Starting mDNS discovery for Sessy...");
-    esp_err_t ret = mdns_init();
+    esp_err_t ret = mdns_responder_start();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "mDNS init failed: %s", esp_err_to_name(ret));
         return ret;
     }
 
