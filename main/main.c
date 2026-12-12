@@ -16,6 +16,7 @@
 #include "Touch/GT911.h"
 
 #include "esp_sntp.h"
+#include "nvs.h"
 #include <time.h>
 
 #include "app_data.h"
@@ -290,6 +291,96 @@ void sessy_poll_now(app_shared_data_t *data)
     }
 }
 
+/********************* EV auto-idle *********************/
+// The auto-idle state is persisted in NVS, so that after a reboot during charging
+// SessyPilot still knows it set IDLE itself and which strategy to restore.
+static const char *EV_NVS_NAMESPACE = "ev_state";
+static bool s_ev_state_loaded = false;
+static bool s_ev_auto_idled = false;                         // SessyPilot put Sessy in IDLE
+static sessy_strategy_t s_ev_saved_strategy = STRATEGY_NOM;  // strategy to restore afterwards
+
+static void ev_state_load(void)
+{
+    s_ev_state_loaded = true;
+    nvs_handle_t handle;
+    if (nvs_open(EV_NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
+        return;  // nothing stored yet
+    }
+    uint8_t idled = 0;
+    uint8_t saved = STRATEGY_NOM;
+    nvs_get_u8(handle, "idled", &idled);
+    nvs_get_u8(handle, "saved", &saved);
+    nvs_close(handle);
+
+    if (saved >= STRATEGY_COUNT) saved = STRATEGY_NOM;
+    s_ev_auto_idled = (idled != 0);
+    s_ev_saved_strategy = (sessy_strategy_t)saved;
+    if (s_ev_auto_idled) {
+        ESP_LOGI(TAG, "EV auto-idle: active from before reboot, will restore %s",
+                 sessy_strategy_to_string(s_ev_saved_strategy));
+    }
+}
+
+static void ev_state_save(void)
+{
+    nvs_handle_t handle;
+    if (nvs_open(EV_NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        ESP_LOGE(TAG, "EV auto-idle: cannot open NVS to save state");
+        return;
+    }
+    nvs_set_u8(handle, "idled", s_ev_auto_idled ? 1 : 0);
+    nvs_set_u8(handle, "saved", (uint8_t)s_ev_saved_strategy);
+    nvs_commit(handle);
+    nvs_close(handle);
+}
+
+// Called on every detection poll. Retries automatically on the next poll if a
+// strategy change fails (e.g. Sessy briefly unreachable).
+static void ev_auto_idle_update(app_shared_data_t *data, bool charging, bool enabled)
+{
+    if (!s_ev_state_loaded) ev_state_load();
+
+    if (s_ev_auto_idled) {
+        // Restore once charging has stopped, or when the feature has been switched off
+        if (!charging || !enabled) {
+            if (sessy_api_set_strategy(s_ev_saved_strategy) == ESP_OK) {
+                s_ev_auto_idled = false;
+                ev_state_save();
+                ESP_LOGI(TAG, "EV auto-idle: strategy restored to %s",
+                         sessy_strategy_to_string(s_ev_saved_strategy));
+            } else {
+                ESP_LOGW(TAG, "EV auto-idle: restore to %s failed, retrying next poll",
+                         sessy_strategy_to_string(s_ev_saved_strategy));
+            }
+        }
+        return;
+    }
+
+    if (!charging || !enabled) return;
+
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    bool valid = data->strategy_valid;
+    sessy_strategy_t cur = data->active_strategy;
+    xSemaphoreGive(data->mutex);
+
+    if (!valid) return;               // strategy not known yet: wait, don't guess
+    if (cur == STRATEGY_IDLE) return; // already IDLE (set deliberately): leave it alone
+
+    // Persist first: if we crash right after setting IDLE, we still know to restore.
+    s_ev_saved_strategy = cur;
+    s_ev_auto_idled = true;
+    ev_state_save();
+
+    if (sessy_api_set_strategy(STRATEGY_IDLE) == ESP_OK) {
+        ESP_LOGI(TAG, "EV auto-idle: strategy set to IDLE (was %s)",
+                 sessy_strategy_to_string(cur));
+    } else {
+        s_ev_auto_idled = false;
+        ev_state_save();
+        ESP_LOGW(TAG, "EV auto-idle: setting IDLE failed, retrying next poll");
+    }
+}
+
 static void sessy_poll_task(void *arg)
 {
     app_shared_data_t *data = (app_shared_data_t *)arg;
@@ -471,34 +562,9 @@ static void sessy_poll_task(void *arg)
                     } else {
                         session_log_stop();
                     }
-
-                    static sessy_strategy_t s_ev_saved_strategy = STRATEGY_NOM;
-                    static bool s_ev_auto_idled = false;
-
-                    if (cfg->ev_auto_idle) {
-                        if (now_charging && !s_ev_auto_idled) {
-                            xSemaphoreTake(data->mutex, portMAX_DELAY);
-                            sessy_strategy_t cur = data->strategy_valid ? data->active_strategy : STRATEGY_NOM;
-                            xSemaphoreGive(data->mutex);
-                            // Never save IDLE as the restore target: if Sessy is already IDLE
-                            // (e.g. from a previous session before a crash), restore to NOM instead.
-                            s_ev_saved_strategy = (cur == STRATEGY_IDLE) ? STRATEGY_NOM : cur;
-                            if (sessy_api_set_strategy(STRATEGY_IDLE) == ESP_OK) {
-                                s_ev_auto_idled = true;
-                                ESP_LOGI(TAG, "EV auto-idle: strategy set to IDLE (was %s)",
-                                         sessy_strategy_to_string(s_ev_saved_strategy));
-                            }
-                        } else if (!now_charging && s_ev_auto_idled) {
-                            if (sessy_api_set_strategy(s_ev_saved_strategy) == ESP_OK) {
-                                s_ev_auto_idled = false;
-                                ESP_LOGI(TAG, "EV auto-idle: strategy restored to %s",
-                                         sessy_strategy_to_string(s_ev_saved_strategy));
-                            }
-                        }
-                    } else {
-                        s_ev_auto_idled = false;
-                    }
                 }
+
+                ev_auto_idle_update(data, now_charging, cfg->ev_auto_idle);
             }
         }
 
