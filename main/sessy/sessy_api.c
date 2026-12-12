@@ -11,11 +11,9 @@
 static const char *TAG = "sessy_api";
 
 static char s_base_url[128] = {0};
-static SemaphoreHandle_t s_mutex = NULL;         // protects s_base_url (brief hold)
-static SemaphoreHandle_t s_request_mutex = NULL; // serialises HTTP requests (held during request)
-static esp_http_client_handle_t s_client = NULL;
+static SemaphoreHandle_t s_mutex = NULL;
 
-extern const settings_t *settings_get(void);  // Declaration
+extern const settings_t *settings_get(void);
 
 static const char *strategy_strings[STRATEGY_COUNT] = {
     [STRATEGY_NOM]            = "POWER_STRATEGY_NOM",
@@ -50,28 +48,43 @@ static char *base64_encode(const char *input) {
 
 static const char* get_sessy_auth(void) {
     static char auth_header[256];
-
     const settings_t *settings = settings_get();
     char userpass[64];
     snprintf(userpass, sizeof(userpass), "%s:%s",
              settings->sessy_username, settings->sessy_password);
-
     char *b64 = base64_encode(userpass);
-
     #pragma GCC diagnostic push
     #pragma GCC diagnostic ignored "-Wformat-truncation"
     snprintf(auth_header, sizeof(auth_header), "Basic %s", b64);
     #pragma GCC diagnostic pop
-
     return auth_header;
+}
+
+/* Response collector for esp_http_client event handler */
+typedef struct {
+    char *buf;
+    int   len;
+    int   max_len;
+} resp_buf_t;
+
+static esp_err_t http_event_handler(esp_http_client_event_t *evt)
+{
+    resp_buf_t *rb = (resp_buf_t *)evt->user_data;
+    if (evt->event_id == HTTP_EVENT_ON_DATA && rb) {
+        int copy = evt->data_len;
+        if (rb->len + copy > rb->max_len) copy = rb->max_len - rb->len;
+        if (copy > 0) {
+            memcpy(rb->buf + rb->len, evt->data, copy);
+            rb->len += copy;
+        }
+    }
+    return ESP_OK;
 }
 
 esp_err_t sessy_api_init(const char *base_url)
 {
     s_mutex = xSemaphoreCreateMutex();
     if (!s_mutex) return ESP_ERR_NO_MEM;
-    s_request_mutex = xSemaphoreCreateMutex();
-    if (!s_request_mutex) return ESP_ERR_NO_MEM;
     return sessy_api_set_url(base_url);
 }
 
@@ -80,94 +93,61 @@ esp_err_t sessy_api_set_url(const char *base_url)
     if (!base_url) return ESP_ERR_INVALID_ARG;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     strlcpy(s_base_url, base_url, sizeof(s_base_url));
-    // Force client recreate with new base URL
-    if (s_client) {
-        esp_http_client_cleanup(s_client);
-        s_client = NULL;
-    }
     xSemaphoreGive(s_mutex);
-    ESP_LOGI(TAG, "Base URL set: %s", s_base_url);
+    ESP_LOGI(TAG, "Base URL set: %s", base_url);
     return ESP_OK;
 }
 
-// Ensure client exists. Must be called with s_mutex held.
-static bool ensure_client(void)
-{
-    if (s_client) return true;
-    if (strlen(s_base_url) == 0) return false;
-    esp_http_client_config_t config = {
-        .url = s_base_url,
-        .timeout_ms = 5000,
-    };
-    s_client = esp_http_client_init(&config);
-    return s_client != NULL;
-}
-
-// HTTP GET helper - caller must free returned buffer.
+/* Ephemeral GET: create client, perform, cleanup — no persistent state */
 static char *http_get(const char *path, int *out_len)
 {
-    // Briefly lock to copy URL and set it on the client
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (!ensure_client()) {
+    if (strlen(s_base_url) == 0) {
         xSemaphoreGive(s_mutex);
         return NULL;
     }
     char url[256];
     snprintf(url, sizeof(url), "%s%s", s_base_url, path);
-    esp_http_client_set_url(s_client, url);
-    esp_http_client_set_method(s_client, HTTP_METHOD_GET);
-    esp_http_client_set_header(s_client, "Accept", "application/json");
-    esp_http_client_set_header(s_client, "Authorization", get_sessy_auth());
     xSemaphoreGive(s_mutex);
 
-    // Serialise the actual HTTP request without blocking URL updates
-    xSemaphoreTake(s_request_mutex, portMAX_DELAY);
+    char *buf = malloc(4096);
+    if (!buf) return NULL;
 
-    esp_err_t err = esp_http_client_open(s_client, 0);
+    resp_buf_t rb = { .buf = buf, .len = 0, .max_len = 4095 };
+
+    esp_http_client_config_t config = {
+        .url           = url,
+        .timeout_ms    = 5000,
+        .event_handler = http_event_handler,
+        .user_data     = &rb,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) { free(buf); return NULL; }
+
+    esp_http_client_set_header(client, "Accept", "application/json");
+    esp_http_client_set_header(client, "Authorization", get_sessy_auth());
+
+    esp_err_t err = esp_http_client_perform(client);
+    int status    = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "GET %s open failed: %s", path, esp_err_to_name(err));
-        xSemaphoreTake(s_mutex, portMAX_DELAY);
-        esp_http_client_cleanup(s_client);
-        s_client = NULL;
-        xSemaphoreGive(s_mutex);
-        xSemaphoreGive(s_request_mutex);
+        ESP_LOGE(TAG, "GET %s failed: %s", path, esp_err_to_name(err));
+        free(buf);
         return NULL;
     }
-
-    int content_length = esp_http_client_fetch_headers(s_client);
-    int status = esp_http_client_get_status_code(s_client);
     if (status != 200) {
         ESP_LOGE(TAG, "GET %s returned %d", path, status);
-        esp_http_client_close(s_client);
-        xSemaphoreGive(s_request_mutex);
+        free(buf);
         return NULL;
     }
 
-    int buf_size = content_length > 0 ? content_length + 1 : 2048;
-    char *buf = malloc(buf_size);
-    if (!buf) {
-        esp_http_client_close(s_client);
-        xSemaphoreGive(s_request_mutex);
-        return NULL;
-    }
-
-    int total_read = 0;
-    int read_len;
-    while (total_read < buf_size - 1) {
-        read_len = esp_http_client_read(s_client, buf + total_read, buf_size - 1 - total_read);
-        if (read_len <= 0) break;
-        total_read += read_len;
-    }
-    buf[total_read] = '\0';
-
-    esp_http_client_close(s_client); // keep-alive: close but don't cleanup
-    xSemaphoreGive(s_request_mutex);
-
-    if (out_len) *out_len = total_read;
+    buf[rb.len] = '\0';
+    if (out_len) *out_len = rb.len;
     return buf;
 }
 
-// HTTP POST helper — uses ephemeral client to avoid state conflicts with persistent GET client
+/* Ephemeral POST */
 static esp_err_t http_post(const char *path, const char *json_body)
 {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -176,8 +156,8 @@ static esp_err_t http_post(const char *path, const char *json_body)
     xSemaphoreGive(s_mutex);
 
     esp_http_client_config_t config = {
-        .url = url,
-        .method = HTTP_METHOD_POST,
+        .url        = url,
+        .method     = HTTP_METHOD_POST,
         .timeout_ms = 5000,
     };
     esp_http_client_handle_t client = esp_http_client_init(&config);
@@ -189,7 +169,7 @@ static esp_err_t http_post(const char *path, const char *json_body)
     esp_http_client_set_post_field(client, json_body, strlen(json_body));
 
     esp_err_t err = esp_http_client_perform(client);
-    int status = esp_http_client_get_status_code(client);
+    int status    = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
 
     if (err != ESP_OK) {

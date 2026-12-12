@@ -24,7 +24,7 @@ static int s_retry_count = 0;
 
 #define WIFI_CONNECTED_BIT BIT0
 #define WIFI_FAIL_BIT      BIT1
-#define MAX_RETRY          10
+#define MAX_RETRY          INT32_MAX  // never give up reconnecting
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)

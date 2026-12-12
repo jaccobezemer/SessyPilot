@@ -36,7 +36,7 @@ static lv_obj_t *ev_charging_label;
 #define GRID_SCALE_MIN   -100
 #define GRID_SCALE_MAX    100
 #define GRID_MAX_EXPORT  3750
-#define GRID_MAX_IMPORT  12500 //17250
+#define GRID_MAX_IMPORT  17250
 
 // 2×2 grid: each cell is half the screen wide, QUAD_H tall
 // Screen tab content: 407px. Info row ~42px. Gaps/padding ~8px. Left for arcs: ~357px → 178 per row.
