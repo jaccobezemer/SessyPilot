@@ -141,3 +141,14 @@ main/
 - **Display drift/horizontal shift:** Ensure bounce buffer is enabled, and `CONFIG_EXAMPLE_DOUBLE_FB` is set.
 - **Stack overflow on touch:** Main task stack must be at least 8192 bytes (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`).
 - If UI looks incorrect, run a clean build and verify `sdkconfig` and `sdkconfig.defaults` are set as expected.
+
+## License
+
+Copyright 2026 Jacco Bezemer. Licensed under the [Mozilla Public License 2.0](LICENSE), except for third-party parts, which keep their own terms:
+
+- `main/Touch/`: Espressif Systems, Apache-2.0
+- `main/LCD_Driver/` and `main/TCA9554PWR/`: based on the display board vendor's example code
+- `managed_components/`: see the license in each component
+- `documentation/`: Sessy API descriptions and the display board schematic, property of their respective owners
+
+Use at your own risk: there is no warranty, see the license text.
