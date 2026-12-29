@@ -149,6 +149,7 @@ Copyright 2026 Jacco Bezemer. Licensed under the [Mozilla Public License 2.0](LI
 - `main/Touch/`: Espressif Systems, Apache-2.0
 - `main/LCD_Driver/` and `main/TCA9554PWR/`: based on the display board vendor's example code
 - `managed_components/`: see the license in each component
-- `documentation/`: Sessy API descriptions and the display board schematic, property of their respective owners
+
+The Sessy API documentation is available from [Sessy](https://www.sessy.nl) and the display board schematic from the [Spotpear wiki](https://spotpear.com/wiki/ESP32-S3-RGB-LCD-WROOM-1-N8R8-RGB-SPI-N8R8-2.1-2.8-4inch-Captive-TouchScreen-Display-Round.html); neither is included here.
 
 Use at your own risk: there is no warranty, see the license text.

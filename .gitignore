@@ -12,3 +12,7 @@ sdkconfig.old
 # Python / test rommel (optioneel)
 .pytest_cache/
 __pycache__/
+
+# Third-party documents: local only
+documentation/*.pdf
+documentation/*.yaml
